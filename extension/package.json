@@ -1,6 +1,6 @@
 {
 	"name": "omp-agy-direct",
-	"version": "0.2.1",
+	"version": "0.2.2",
 	"private": true,
 	"type": "module",
 	"description": "Antigravity (Gemini, Claude, GPT-OSS) provider for oh-my-pi via the agynative relay",

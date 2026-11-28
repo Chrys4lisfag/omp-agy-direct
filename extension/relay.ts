@@ -13,17 +13,17 @@ import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
 import type { Subprocess } from "bun";
 
 /** Relay release this extension talks to. */
-const RELAY_VERSION = "0.2.1";
-const RELEASE_BASE_URL = `https://github.com/Chrys4lisfag/sub2api/releases/download/agynative-v${RELAY_VERSION}`;
+const RELAY_VERSION = "0.2.2";
+const RELEASE_BASE_URL = `https://github.com/Chrys4lisfag/omp-agy-direct/releases/download/v${RELAY_VERSION}`;
 
-/** SHA-256 of each `agynative-v0.2.1` release asset, keyed by `<os>-<arch>`. */
+/** SHA-256 of each `v0.2.2` release asset, keyed by `<os>-<arch>`. */
 const RELEASE_SHA256: Readonly<Record<string, string>> = {
-	"darwin-amd64": "c129dd30ce93f92eb4ce327878826e79060b52b4cb4d22e275c44713c4a1189c",
-	"darwin-arm64": "90a59ed72123b58151ec96ef08219ddedfa01bd945a00f18f2567e6ba7655407",
-	"linux-amd64": "dc56d80f7f07cfeca3a359dad4751e34407e822d468b2d03f19466517e361032",
-	"linux-arm64": "bfb87f10bec5bb98fa3575030dfa5f8949850823f5e5e9a3ac39a7a3dc6cf243",
-	"windows-amd64": "f8442d7edb1ce1388ad5e474665095635444d62544250b86b8de30beea9f0f92",
-	"windows-arm64": "ff38e83e8a1d30d5b716c90e152a1c1a57331e25d88e22870107c699bc680886",
+	"darwin-amd64": "3c0156df69712697637977aff8912996263c9ebe46bccb619a1768c3a721fc53",
+	"darwin-arm64": "d9d74922bef367d09e34ddfb2af4c2d4fe599baa63c734e830e632fd304e1fd4",
+	"linux-amd64": "2d8e851b387b0832e14ad0ffff71e451d493a3dae750e092b3d6a6f034d3f944",
+	"linux-arm64": "7991927662ab540a812ae776ff67e7138220139d2d179494fd021f0804bda10a",
+	"windows-amd64": "ebe519283843f12d3eea3a1f222682ae1a9fd7dfb88c72899412bc51f22770e0",
+	"windows-arm64": "89815880409151936d932c9e29fbc5e62300d66589c20ed1f2d887f099bcffbc",
 };
 
 const START_TIMEOUT_MS = 15_000;
