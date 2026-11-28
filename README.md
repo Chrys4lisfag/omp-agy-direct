@@ -5,7 +5,7 @@ An [oh-my-pi](https://github.com/can1357/oh-my-pi) (omp) extension that adds the
 plan, used from a stock omp through the small local relay `agynative`.
 
 The relay runs on `127.0.0.1` and talks to Google the way the Antigravity CLI does. The extension
-downloads it on first use (`agynative` v0.2.0, checked against pinned SHA-256 values), starts one
+downloads it on first use (`agynative` v0.2.1, checked against pinned SHA-256 values), starts one
 copy per omp process and stops it when omp exits.
 
 ## Risk
@@ -79,8 +79,8 @@ highest (e.g. `max`) is clamped to it. Requests are covered by the plan quota; o
   hop to the relay (which carries your token) through the proxy. If you set `NO_PROXY` yourself,
   keep `127.0.0.1` in it.
 - **Relay download fails.** The relay comes from
-  `https://github.com/Chrys4lisfag/sub2api/releases/download/agynative-v0.2.0/`
-  (`agynative-<os>-<arch>[.exe]`) into `~/.omp/agy-direct/bin/0.2.0/`. If GitHub is blocked or the
+  `https://github.com/Chrys4lisfag/sub2api/releases/download/agynative-v0.2.1/`
+  (`agynative-<os>-<arch>[.exe]`) into `~/.omp/agy-direct/bin/0.2.1/`. If GitHub is blocked or the
   checksum does not match, download the asset yourself and point the extension at it with
   `AGY_DIRECT_RELAY_PATH=/path/to/agynative`. `AGY_DIRECT_HOME` moves `~/.omp/agy-direct`.
 - **`omp models` warns "agy-direct: not signed in".** Run `/login` first; until then the provider has
