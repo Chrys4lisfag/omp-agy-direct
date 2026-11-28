@@ -54,3 +54,9 @@ func New() *http.Transport {
 func NewClient(timeout time.Duration) *http.Client {
 	return &http.Client{Transport: New(), Timeout: timeout}
 }
+
+// This file is duplicated in Chrys4lisfag/sub2api at
+// backend/third_party/agymimic/transport/ (production gateway). Apply a Go
+// toolchain bump or any edit to both copies, and keep TestClientHelloMatchesAgy
+// identical in both. (Kept at the end of the file: lines added above code
+// shift the binary's line table and change the pinned release hashes.)
