@@ -81,8 +81,10 @@ func firstUserText(raw json.RawMessage) string {
 	return ""
 }
 
-// agyIdentity is the system instruction agy sends; upstream rejects other
-// system prompts there, so a client's own prompt moves into the first user turn.
+// agyIdentity is the system instruction agy 1.5.25 sends when the
+// generic-system-prompt experiment is on (the other branch is the pair-programming
+// preamble; see docs/agy-1.5.25-static-notes.md). Upstream rejects other system
+// prompts there, so a client's own prompt moves into the first user turn.
 const agyIdentity = `<identity>
 You are Antigravity, a powerful agentic AI assistant designed by the Google Deepmind team.
 You are working with a USER to solve their task.

@@ -65,6 +65,9 @@ The list is refreshed from your account after sign-in; this is the built-in fall
 Every Antigravity model always thinks: thinking `off` is sent as `low`, and a level above a model's
 highest (e.g. `max`) is clamped to it. Requests are covered by the plan quota; omp shows no price.
 
+Static notes on the agy 1.5.25 request (prompt branches, labels, what is still unconfirmed):
+[`docs/agy-1.5.25-static-notes.md`](docs/agy-1.5.25-static-notes.md).
+
 ## Build the relay yourself
 
 Needs Go 1.27.4 or newer (the Go version shapes the TLS handshake Google sees).
