@@ -127,10 +127,10 @@ func TestEnvelopeBytesMatchAgy(t *testing.T) {
 		t.Fatal(err)
 	}
 	ss := newSessions()
-	if _, _, err := buildEnvelope("aicode-consumers", target, req, ss, "k"); err != nil {
+	if _, _, err := buildEnvelope("aicode-consumers", target, req, ss, "k", true); err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := buildEnvelope("aicode-consumers", target, req, ss, "k")
+	second, _, err := buildEnvelope("aicode-consumers", target, req, ss, "k", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func decodeRequest(t *testing.T, body string) *clientRequest {
 func envelopeParts(t *testing.T, body string) (contents, system string) {
 	t.Helper()
 	target, _ := fixtureCatalog(t).resolve("gemini-4-neon", "")
-	out, _, err := buildEnvelope("p", target, decodeRequest(t, body), newSessions(), "")
+	out, _, err := buildEnvelope("p", target, decodeRequest(t, body), newSessions(), "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestDerivedSessionKeyFollowsConversation(t *testing.T) {
 	target, _ := fixtureCatalog(t).resolve("gemini-4-neon", "")
 	ss := newSessions()
 	trajectory := func(req *clientRequest) string {
-		out, _, err := buildEnvelope("p", target, req, ss, conversationKey(r, account, req))
+		out, _, err := buildEnvelope("p", target, req, ss, conversationKey(r, account, req), true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -398,7 +398,7 @@ func TestLastExecutionIDFollowsUserPrompts(t *testing.T) {
 	target, _ := fixtureCatalog(t).resolve("gemini-4-neon", "")
 	ss := newSessions()
 	labels := func(contents string) map[string]string {
-		out, _, err := buildEnvelope("p", target, decodeRequest(t, `{"contents":`+contents+`}`), ss, "k")
+		out, _, err := buildEnvelope("p", target, decodeRequest(t, `{"contents":`+contents+`}`), ss, "k", true)
 		if err != nil {
 			t.Fatal(err)
 		}

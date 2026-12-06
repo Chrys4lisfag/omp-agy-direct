@@ -90,9 +90,32 @@ first, so the body is complete.
 - Telemetry (`play.googleapis.com/log`, clearcut, firebase, sentry) is separate
   from `streamGenerateContent` and is not mirrored.
 
+## Prompt branch across accounts
+
+A second live capture (`dmitiry630@gmail.com`, 2026-12-07) repeated the same
+envelope and again sent the coding branch. That account answers
+`403 … Verify your account to continue`, and its experiment refresh also timed
+out, so both captures show agy's fallback, not the branch a healthy client picks.
+
+`listExperiments` does carry named flags. Called directly with the captured
+token it returned `experimentIds` plus a `flags` array of 730 entries, including:
+
+```json
+{"name": "generic-system-prompt", "boolValue": true}
+```
+
+So the server-side flag was **on** while the CLI fell back to coding because it
+could not load the list. The relay now reads this flag from the bootstrap's
+`listExperiments` answer and picks the same branch agy would: generic when the
+flag is true, coding otherwise (agy's own fallback, also used when the list is
+missing or unparseable). A live relay run on this machine hit
+`context deadline exceeded` for `listExperiments` (the same endpoint the CLI
+keeps timing out on here) and therefore sent the coding branch, matching the
+CLI's own fallback.
+
 ## Open items
 
-1. Capture a generation on an account where the experiment refresh succeeds, to
-   see whether the steady state sends the generic branch.
+1. Run one generation on an account that is neither banned nor pending
+   verification, to exercise the chosen branch end to end.
 2. Confirm `last_execution_id` on the second prompt of a conversation (the relay
-   implements it from the static label list; the capture only covers the first).
+   implements it from the static label list; the captures cover only the first).

@@ -82,17 +82,35 @@ func firstUserText(raw json.RawMessage) string {
 }
 
 // agyIdentity is the system instruction agy 1.5.25 sends when the
-// generic-system-prompt experiment is on. The other branch is the
-// pair-programming preamble; a live capture on 2026-12-06 sent it because the
-// experiment refresh timed out, so the branch depends on account state. Both
-// branches open with the same <identity> shape; upstream rejects arbitrary
-// client system prompts, so a client's own prompt moves into the first user
-// turn. See docs/agy-1.5.25-static-notes.md.
+// generic-system-prompt experiment is on; agyCodingIdentity is the other
+// branch. The relay reads the flag from the account's listExperiments answer.
+// Upstream rejects arbitrary client system prompts, so a client's own prompt
+// moves into the first user turn. See docs/agy-1.5.25-static-notes.md.
 const agyIdentity = `<identity>
 You are Antigravity, a powerful agentic AI assistant designed by the Google Deepmind team.
 You are working with a USER to solve their task.
 The USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.
 </identity>`
+
+// agyCodingIdentity is the other branch of the same experiment: the prompt agy
+// sends when generic-system-prompt is off, and the fallback it uses when the
+// experiment list cannot be loaded. Only the <identity> block is sent; the CLI
+// appends environment-specific <artifacts> and <user_information> sections that
+// do not apply to another client.
+const agyCodingIdentity = `<identity>
+You are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding.
+You are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.
+The USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.
+</identity>`
+
+// agyIdentityFor returns the system prompt branch agy would send for the
+// account's generic-system-prompt flag; false is agy's fallback.
+func agyIdentityFor(generic bool) string {
+	if generic {
+		return agyIdentity
+	}
+	return agyCodingIdentity
+}
 
 // skipSignature is the thoughtSignature Gemini accepts on a function call that
 // carries none, such as one made by another model.
@@ -103,8 +121,8 @@ const skipSignature = "skip_thought_signature_validator"
 // `<system_instructions>` part (a new leading user turn when the conversation
 // starts otherwise) and agyIdentity is sent in its place. A request already in
 // that shape is left unchanged.
-func reshapeSystem(req *clientRequest, contents *shaped) (any, error) {
-	identity := []any{ordered{{"text", agyIdentity}}}
+func reshapeSystem(req *clientRequest, contents *shaped, identityText string) (any, error) {
+	identity := []any{ordered{{"text", identityText}}}
 	if req.SystemInstruction == nil || len(req.SystemInstruction.Parts) == 0 || string(req.SystemInstruction.Parts) == "null" {
 		return identity, nil
 	}
@@ -122,7 +140,7 @@ func reshapeSystem(req *clientRequest, contents *shaped) (any, error) {
 	}
 	text := strings.Join(texts, "\n\n")
 	switch strings.TrimSpace(text) {
-	case agyIdentity:
+	case identityText:
 		return decodeShaped(req.SystemInstruction.Parts, partsShape)
 	case "":
 		return identity, nil
@@ -315,7 +333,7 @@ func newSessionID() string {
 // project, requestId, request, model, userAgent, requestType; and inside
 // request: contents, systemInstruction, tools, labels, generationConfig,
 // sessionId.
-func buildEnvelope(project string, s *sku, req *clientRequest, ss *sessions, sessionKey string) ([]byte, session, error) {
+func buildEnvelope(project string, s *sku, req *clientRequest, ss *sessions, sessionKey string, genericPrompt bool) ([]byte, session, error) {
 	contents, steps, err := normalizeContents(req.Contents)
 	if err != nil {
 		return nil, session{}, err
@@ -323,7 +341,7 @@ func buildEnvelope(project string, s *sku, req *clientRequest, ss *sessions, ses
 	turns, _ := contents.value.([]any)
 	last, _ := turns[len(turns)-1].(map[string]any)
 	newPrompt := last["role"] == "user"
-	system, err := reshapeSystem(req, &contents)
+	system, err := reshapeSystem(req, &contents, agyIdentityFor(genericPrompt))
 	if err != nil {
 		return nil, session{}, err
 	}

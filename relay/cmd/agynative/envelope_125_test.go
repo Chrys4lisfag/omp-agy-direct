@@ -72,7 +72,7 @@ func TestEnvelopeMatchesAgy125Capture(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &sku{ID: "gemini-4-neon-high", ModelEnum: "MODEL_PLACEHOLDER_M532", MaxOutputTokens: 262144, ThinkingLevel: 3}
-	out, _, err := buildEnvelope("aicode-consumers", s, &req, newSessions(), "k")
+	out, _, err := buildEnvelope("aicode-consumers", s, &req, newSessions(), "k", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,8 +146,8 @@ func TestEnvelopeMatchesAgy125Capture(t *testing.T) {
 	if sys.Role != fixture.SystemRole {
 		t.Errorf("systemInstruction role %q, want %q", sys.Role, fixture.SystemRole)
 	}
-	if len(sys.Parts) != 1 || sys.Parts[0].Text != agyIdentity {
-		t.Error("systemInstruction is not the relay identity")
+	if len(sys.Parts) != 1 || sys.Parts[0].Text != agyCodingIdentity {
+		t.Error("systemInstruction is not the captured coding branch")
 	}
 	var meta struct {
 		RequestType string `json:"requestType"`

@@ -356,7 +356,7 @@ func (s *server) handleStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
 		return
 	}
-	payload, sess, err := buildEnvelope(cred.project, target, &req, s.sessions, conversationKey(r, key, &req))
+	payload, sess, err := buildEnvelope(cred.project, target, &req, s.sessions, conversationKey(r, key, &req), st.usesGenericPrompt())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
 		return
