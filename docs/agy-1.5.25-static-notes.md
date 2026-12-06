@@ -45,25 +45,54 @@ Label keys present in the binary: `cascade_id`, `root_cascade_id`, `trajectory_i
 `last_execution_id`. `parent_cascade_id` is present too, but without disassembly it is
 not confirmed that it is sent as a generation label.
 
+## Confirmed by the 2026-12-06 capture
+
+A live `streamGenerateContent` body was captured from the same `1.5.25`
+`windows_amd64` build through a local MITM proxy (the CLI trusts the proxy CA via
+`SSL_CERT_FILE`, which Go 1.27+ honours on Windows; no root store change). The
+account answers `403 PERMISSION_DENIED` for generation, but the request is sent
+first, so the body is complete.
+
+- Outer keys, in order: `project`, `requestId`, `request`, `model`, `userAgent`,
+  `requestType`.
+- Inner keys, in order: `contents`, `systemInstruction`, `tools`, `labels`,
+  `generationConfig`, `sessionId`. There is **no `toolConfig` and no
+  `safetySettings`**, even though both are in the schema.
+- `labels` on the first prompt of a conversation, in order: `cascade_id`,
+  `last_step_index`, `model_enum`, `request_id`, `root_cascade_id`,
+  `trajectory_id`, `trajectory_source`, `used_claude`,
+  `used_claude_conservative`, `used_non_gemini_model`. All values are strings
+  (`"true"` / `"false"` included). `parent_cascade_id` is **not** a generation
+  label: it only appears in the `BattleModeMetadata` protobuf. `last_execution_id`
+  is absent from the first prompt.
+- `generationConfig` for `gemini-4-neon-high`:
+  `{"maxOutputTokens":262144,"thinkingConfig":{"includeThoughts":true,"thinkingLevel":"HIGH"}}`.
+- `requestId` is `agent/<cascade_id>/<unix_ms>/<trajectory_id>/<step>` with the
+  step one ahead of `last_step_index`.
+- `systemInstruction` is `{"role":"user","parts":[{"text":…}]}`. The captured
+  text was the pair-programming branch plus `<artifacts>`, `<cli_overrides>` and
+  `<user_information>` sections: the experiment refresh timed out during the
+  capture, so the CLI fell back to that branch. The branch is account/experiment
+  state, not a fixed request shape.
+
 ## How the relay compares
 
-- Structure and field set match 1.5.25.
-- Prompt: the relay always sends the experiment-on branch; a client prompt other than
-  that identity is moved into the first user turn (see `reshapeSystem`).
-- `generationConfig` is fixed per SKU and includes `includeThoughts` and
-  `thinkingLevel` / `thinkingBudget`; `sessionId` is a signed int64.
-- The relay sends neither `toolConfig` nor `safetySettings`. Both exist in the 1.5.25
-  schema; whether the agent path fills them is unconfirmed.
-- CLI telemetry (`play.googleapis.com/log`, `RecordClientEvent`, clearcut, firebase,
-  sentry) is separate from `streamGenerateContent` and is not mirrored.
-- The byte-exact fixture in `wire_test.go` was captured from 1.5.19; there is no
-  1.5.25 capture yet.
+- Envelope: identical key set and order, identical label set/order and string
+  types, identical `generationConfig`. `relay/cmd/agynative/envelope_125_test.go`
+  pins this against `testdata/agy-1.5.25-envelope.json`.
+- The relay never forwards client `toolConfig` or `safetySettings`, matching the
+  capture; tool schemas are renamed from `parametersJsonSchema` to `parameters`.
+- Prompt: the relay always sends the experiment-on identity and moves a client
+  system prompt into the first user turn. A capture with the experiment
+  unavailable sent the other branch, so branch parity depends on account state;
+  the environment-specific `<artifacts>` / `<user_information>` sections are not
+  reproduced.
+- Telemetry (`play.googleapis.com/log`, clearcut, firebase, sentry) is separate
+  from `streamGenerateContent` and is not mirrored.
 
 ## Open items
 
-1. Confirm whether the experiment-on branch is the only prompt variant the agent path
-   can send, or whether a server experiment can flip it.
-2. Confirm `toolConfig` / `safetySettings` values (if any) in the agent path.
-3. Confirm `parent_cascade_id` placement; only `cascade_id` / `root_cascade_id` are
-   verified as labels today.
-4. Re-record the wire fixture against a 1.5.25 capture.
+1. Capture a generation on an account where the experiment refresh succeeds, to
+   see whether the steady state sends the generic branch.
+2. Confirm `last_execution_id` on the second prompt of a conversation (the relay
+   implements it from the static label list; the capture only covers the first).

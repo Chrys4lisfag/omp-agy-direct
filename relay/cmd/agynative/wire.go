@@ -14,9 +14,9 @@ import (
 )
 
 // clientRequest is the Gemini generateContent body a client sends. Its
-// generationConfig and toolConfig are not forwarded: agy sends a fixed
-// generationConfig per SKU and no toolConfig. Only the thinking level is read,
-// to pick the SKU.
+// generationConfig, toolConfig and safetySettings are not forwarded: agy 1.5.25
+// sends a fixed generationConfig per SKU and neither of the other two (live
+// capture 2026-12-06). Only the thinking level is read, to pick the SKU.
 type clientRequest struct {
 	Contents          json.RawMessage `json:"contents"`
 	SystemInstruction *struct {
@@ -82,9 +82,12 @@ func firstUserText(raw json.RawMessage) string {
 }
 
 // agyIdentity is the system instruction agy 1.5.25 sends when the
-// generic-system-prompt experiment is on (the other branch is the pair-programming
-// preamble; see docs/agy-1.5.25-static-notes.md). Upstream rejects other system
-// prompts there, so a client's own prompt moves into the first user turn.
+// generic-system-prompt experiment is on. The other branch is the
+// pair-programming preamble; a live capture on 2026-12-06 sent it because the
+// experiment refresh timed out, so the branch depends on account state. Both
+// branches open with the same <identity> shape; upstream rejects arbitrary
+// client system prompts, so a client's own prompt moves into the first user
+// turn. See docs/agy-1.5.25-static-notes.md.
 const agyIdentity = `<identity>
 You are Antigravity, a powerful agentic AI assistant designed by the Google Deepmind team.
 You are working with a USER to solve their task.

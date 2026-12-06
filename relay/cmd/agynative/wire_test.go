@@ -106,6 +106,8 @@ func scrub(b []byte) string {
 // space after every comma, unescaped `<`/`&`/non-ASCII, sorted map keys, a
 // tool result sent as a `model` turn, and the numeric xhigh level. The client
 // system prompt moves into the first user turn and agy's identity takes its place.
+// The 1.5.25 capture (2026-12-06) shows the same envelope shape; see
+// envelope_125_test.go and testdata/agy-1.5.25-envelope.json.
 func TestEnvelopeBytesMatchAgy(t *testing.T) {
 	c := fixtureCatalog(t)
 	target, _ := c.resolve("gemini-4-neon", "xhigh")

@@ -1,0 +1,26 @@
+{
+  "topLevelOrder": ["project", "requestId", "request", "model", "userAgent", "requestType"],
+  "requestOrder": ["contents", "systemInstruction", "tools", "labels", "generationConfig", "sessionId"],
+  "labels": [
+    "cascade_id",
+    "last_step_index",
+    "model_enum",
+    "request_id",
+    "root_cascade_id",
+    "trajectory_id",
+    "trajectory_source",
+    "used_claude",
+    "used_claude_conservative",
+    "used_non_gemini_model"
+  ],
+  "generationConfig": {
+    "maxOutputTokens": 262144,
+    "thinkingConfig": {
+      "includeThoughts": true,
+      "thinkingLevel": "HIGH"
+    }
+  },
+  "requestType": "agent",
+  "userAgent": "antigravity",
+  "systemRole": "user"
+}
