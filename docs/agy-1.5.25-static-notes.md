@@ -113,9 +113,34 @@ missing or unparseable). A live relay run on this machine hit
 keeps timing out on here) and therefore sent the coding branch, matching the
 CLI's own fallback.
 
+## Verified end to end (2026-12-07)
+
+On a verified account the CLI returned a normal answer and the relay (local
+build, called directly with the same token) answered `200` with an SSE stream
+for `gemini-4-neon-high`.
+
+- Envelope, request key order, label set/order and `generationConfig` match the
+  CLI capture; `project`, `model`, `userAgent`, `requestType`, `requestId` shape
+  and the signed-int64 `sessionId` string match too.
+- Tool declarations normalize to `name`, `description`, `parameters`, as in the
+  capture.
+- On that account `listExperiments` answered `generic-system-prompt: true`, so
+  the relay sent the generic branch. The first CLI runs sent the coding branch
+  because their experiment refresh timed out; once the experiment cache loaded,
+  a later CLI run sent the generic branch too. Its `<identity>` prefix then
+  matches `agyIdentity` byte for byte (295 bytes). The template at offset
+  `0x5475514` selects the branch on `.ExperimentEnabled
+  "generic-system-prompt"`.
+- A second prompt in the same conversation adds `last_execution_id` directly
+  after `cascade_id` on both sides (string UUID), with `last_step_index`
+  advanced; the relay's second call was checked live as well.
+- Harness note: a capturing proxy must close the upstream connection per
+  request. A keep-alive response never reaches EOF, so a blind copy stalls the
+  next request on the same connection and looks like an upstream timeout.
+
 ## Open items
 
-1. Run one generation on an account that is neither banned nor pending
-   verification, to exercise the chosen branch end to end.
-2. Confirm `last_execution_id` on the second prompt of a conversation (the relay
-   implements it from the static label list; the captures cover only the first).
+1. `last_execution_id` was confirmed on the second prompt; deeper turns are
+   assumed to follow the same rule the relay implements.
+2. The CLI appends `<artifacts>` / `<user_information>` sections after the
+   identity; they are environment-specific and are not reproduced by the relay.
