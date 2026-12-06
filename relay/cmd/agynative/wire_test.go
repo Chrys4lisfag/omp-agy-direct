@@ -106,6 +106,8 @@ func scrub(b []byte) string {
 // space after every comma, unescaped `<`/`&`/non-ASCII, sorted map keys, a
 // tool result sent as a `model` turn, and the numeric xhigh level. The client
 // system prompt moves into the first user turn and agy's identity takes its place.
+// The 1.5.25 capture (2026-12-06) shows the same envelope shape; see
+// envelope_125_test.go and testdata/agy-1.5.25-envelope.json.
 func TestEnvelopeBytesMatchAgy(t *testing.T) {
 	c := fixtureCatalog(t)
 	target, _ := c.resolve("gemini-4-neon", "xhigh")
@@ -125,10 +127,10 @@ func TestEnvelopeBytesMatchAgy(t *testing.T) {
 		t.Fatal(err)
 	}
 	ss := newSessions()
-	if _, _, err := buildEnvelope("aicode-consumers", target, req, ss, "k"); err != nil {
+	if _, _, err := buildEnvelope("aicode-consumers", target, req, ss, "k", true); err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := buildEnvelope("aicode-consumers", target, req, ss, "k")
+	second, _, err := buildEnvelope("aicode-consumers", target, req, ss, "k", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +173,7 @@ func decodeRequest(t *testing.T, body string) *clientRequest {
 func envelopeParts(t *testing.T, body string) (contents, system string) {
 	t.Helper()
 	target, _ := fixtureCatalog(t).resolve("gemini-4-neon", "")
-	out, _, err := buildEnvelope("p", target, decodeRequest(t, body), newSessions(), "")
+	out, _, err := buildEnvelope("p", target, decodeRequest(t, body), newSessions(), "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +351,7 @@ func TestDerivedSessionKeyFollowsConversation(t *testing.T) {
 	target, _ := fixtureCatalog(t).resolve("gemini-4-neon", "")
 	ss := newSessions()
 	trajectory := func(req *clientRequest) string {
-		out, _, err := buildEnvelope("p", target, req, ss, conversationKey(r, account, req))
+		out, _, err := buildEnvelope("p", target, req, ss, conversationKey(r, account, req), true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -396,7 +398,7 @@ func TestLastExecutionIDFollowsUserPrompts(t *testing.T) {
 	target, _ := fixtureCatalog(t).resolve("gemini-4-neon", "")
 	ss := newSessions()
 	labels := func(contents string) map[string]string {
-		out, _, err := buildEnvelope("p", target, decodeRequest(t, `{"contents":`+contents+`}`), ss, "k")
+		out, _, err := buildEnvelope("p", target, decodeRequest(t, `{"contents":`+contents+`}`), ss, "k", true)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -45,9 +45,49 @@ type accountState struct {
 	ready chan struct{} // closed once models and quota have answered
 	done  chan struct{} // closed once the whole bootstrap has run
 
-	mu      sync.Mutex
-	quota   []byte
-	quotaAt time.Time
+	mu            sync.Mutex
+	quota         []byte
+	quotaAt       time.Time
+	genericPrompt bool
+}
+
+// setGenericPrompt records the account's generic-system-prompt experiment.
+func (st *accountState) setGenericPrompt(v bool) {
+	st.mu.Lock()
+	st.genericPrompt = v
+	st.mu.Unlock()
+}
+
+// usesGenericPrompt reports whether agy would send the generic prompt branch.
+// The zero value (no experiment answer) is agy's coding fallback.
+func (st *accountState) usesGenericPrompt() bool {
+	if st == nil {
+		return false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.genericPrompt
+}
+
+// genericPromptFlag reads the generic-system-prompt flag out of a
+// listExperiments answer. agy falls back to the coding branch when the flag is
+// missing, so an unparseable body reads as false.
+func genericPromptFlag(body []byte) bool {
+	var answer struct {
+		Flags []struct {
+			Name      string `json:"name"`
+			BoolValue bool   `json:"boolValue"`
+		} `json:"flags"`
+	}
+	if json.Unmarshal(body, &answer) != nil {
+		return false
+	}
+	for _, f := range answer.Flags {
+		if f.Name == "generic-system-prompt" {
+			return f.BoolValue
+		}
+	}
+	return false
 }
 
 // freshQuota returns the bootstrap's quota summary while it is fresh.
@@ -200,7 +240,7 @@ func (as *accounts) bootstrap(ctx context.Context, cred credential, st *accountS
 	close(st.ready)
 
 	loadCodeAssist()
-	runAll(
+	phase := runAll(
 		func() callResult {
 			again := record(as.userinfo(ctx, cred.token).callResult)
 			record(as.avatar(ctx, info.picture))
@@ -209,6 +249,9 @@ func (as *accounts) bootstrap(ctx context.Context, cred credential, st *accountS
 		post(I.PathListExperiments, project),
 		post(I.PathFetchUserInfo, project),
 	)
+	if experiments := phase[1]; experiments.err == nil && experiments.status == http.StatusOK {
+		st.setGenericPrompt(genericPromptFlag(experiments.body))
+	}
 	runAll(loadCodeAssist, fetchConfig, fetchConfig)
 	<-firstAvatar
 	close(st.done)
