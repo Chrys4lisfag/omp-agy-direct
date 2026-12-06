@@ -2,9 +2,9 @@ package main
 
 import (
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"strconv"
 	"strings"
 	"sync"
@@ -237,10 +237,20 @@ type session struct {
 	agentID      string
 	trajectoryID string
 	sessionID    string
-	step         int
-	requests     int
-	lastUsed     time.Time
+	// executionID names the user prompt being answered; lastExecutionID the
+	// one answered before it, which agy sends as label last_execution_id from
+	// the second prompt of a conversation on.
+	executionID     string
+	lastExecutionID string
+	step            int
+	requests        int
+	lastUsed        time.Time
+	acl             *aclGate
 }
+
+// aclGate sends a trajectory's writeTrajectoryAcls once; the trajectory's
+// other requests wait until it has answered.
+type aclGate struct{ once sync.Once }
 
 type sessions struct {
 	mu    sync.Mutex
@@ -253,8 +263,9 @@ func newSessions() *sessions { return &sessions{items: map[string]*session{}} }
 
 // advance returns the IDs for the next request of the conversation named by
 // key. The step never moves backwards, so a compacted or resent context still
-// advances it. An empty key gets a one-off session.
-func (ss *sessions) advance(key string, contextSteps int) (s session, requestIndex int) {
+// advances it. newPrompt marks a request answering a new user turn rather than
+// a tool result. An empty key gets a one-off session.
+func (ss *sessions) advance(key string, contextSteps int, newPrompt bool) (s session, requestIndex int) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	now := time.Now()
@@ -265,10 +276,15 @@ func (ss *sessions) advance(key string, contextSteps int) (s session, requestInd
 	}
 	cur := ss.items[key]
 	if cur == nil {
-		cur = &session{agentID: uuid.NewString(), trajectoryID: uuid.NewString(), sessionID: newSessionID()}
+		cur = &session{
+			agentID: uuid.NewString(), trajectoryID: uuid.NewString(), sessionID: newSessionID(),
+			executionID: uuid.NewString(), acl: &aclGate{},
+		}
 		if key != "" {
 			ss.items[key] = cur
 		}
+	} else if newPrompt {
+		cur.lastExecutionID, cur.executionID = cur.executionID, uuid.NewString()
 	}
 	cur.step = max(contextSteps, cur.step+1)
 	requestIndex = cur.requests
@@ -277,49 +293,57 @@ func (ss *sessions) advance(key string, contextSteps int) (s session, requestInd
 	return *cur, requestIndex
 }
 
-// newSessionID returns a random 19-digit decimal, the shape of agy's sessionId.
+// newSessionID returns a random non-zero signed 64-bit decimal, the shape of
+// agy's sessionId: captures hold negative (20 characters) and positive values.
 func newSessionID() string {
-	low := new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
-	span := new(big.Int).Sub(big.NewInt(1<<62), low)
-	n, err := rand.Int(rand.Reader, span)
-	if err != nil {
-		return strconv.FormatInt(time.Now().UnixNano(), 10)
+	var b [8]byte
+	for {
+		_, _ = rand.Read(b[:])
+		if n := int64(binary.LittleEndian.Uint64(b[:])); n != 0 {
+			return strconv.FormatInt(n, 10)
+		}
 	}
-	return n.Add(n, low).String()
 }
 
-// buildEnvelope wraps a client Gemini request in agy's agent envelope. Field
-// order follows the capture: project, requestId, request, model, userAgent,
-// requestType; and inside request: contents, systemInstruction, tools,
-// labels, generationConfig, sessionId.
-func buildEnvelope(project string, s *sku, req *clientRequest, ss *sessions, sessionKey string) ([]byte, error) {
+// buildEnvelope wraps a client Gemini request in agy's agent envelope and
+// returns it with the session it advanced. Field order follows the capture:
+// project, requestId, request, model, userAgent, requestType; and inside
+// request: contents, systemInstruction, tools, labels, generationConfig,
+// sessionId.
+func buildEnvelope(project string, s *sku, req *clientRequest, ss *sessions, sessionKey string) ([]byte, session, error) {
 	contents, steps, err := normalizeContents(req.Contents)
 	if err != nil {
-		return nil, err
+		return nil, session{}, err
 	}
+	turns, _ := contents.value.([]any)
+	last, _ := turns[len(turns)-1].(map[string]any)
+	newPrompt := last["role"] == "user"
 	system, err := reshapeSystem(req, &contents)
 	if err != nil {
-		return nil, err
+		return nil, session{}, err
 	}
 	tools, err := normalizeTools(req.Tools)
 	if err != nil {
-		return nil, err
+		return nil, session{}, err
 	}
-	sess, requestIndex := ss.advance(sessionKey, steps)
+	sess, requestIndex := ss.advance(sessionKey, steps, newPrompt)
 
 	isClaude := strconv.FormatBool(strings.HasPrefix(s.ID, "claude"))
-	labels := ordered{
-		{"cascade_id", sess.agentID},
-		{"last_step_index", strconv.Itoa(sess.step - 1)},
-		{"model_enum", s.ModelEnum},
-		{"request_id", sess.trajectoryID + "-" + strconv.Itoa(requestIndex)},
-		{"root_cascade_id", sess.agentID},
-		{"trajectory_id", sess.trajectoryID},
-		{"trajectory_source", "CORTEX_TRAJECTORY_SOURCE_CLI"},
-		{"used_claude", isClaude},
-		{"used_claude_conservative", isClaude},
-		{"used_non_gemini_model", strconv.FormatBool(!strings.HasPrefix(s.ID, "gemini"))},
+	labels := ordered{{"cascade_id", sess.agentID}}
+	if sess.lastExecutionID != "" {
+		labels = append(labels, field{"last_execution_id", sess.lastExecutionID})
 	}
+	labels = append(labels,
+		field{"last_step_index", strconv.Itoa(sess.step - 1)},
+		field{"model_enum", s.ModelEnum},
+		field{"request_id", sess.trajectoryID + "-" + strconv.Itoa(requestIndex)},
+		field{"root_cascade_id", sess.agentID},
+		field{"trajectory_id", sess.trajectoryID},
+		field{"trajectory_source", "CORTEX_TRAJECTORY_SOURCE_CLI"},
+		field{"used_claude", isClaude},
+		field{"used_claude_conservative", isClaude},
+		field{"used_non_gemini_model", strconv.FormatBool(!strings.HasPrefix(s.ID, "gemini"))},
+	)
 
 	request := ordered{
 		{"contents", contents},
@@ -334,7 +358,7 @@ func buildEnvelope(project string, s *sku, req *clientRequest, ss *sessions, ses
 		field{"sessionId", sess.sessionID},
 	)
 
-	return encodeCanonical(ordered{
+	payload, err := encodeCanonical(ordered{
 		{"project", project},
 		{"requestId", fmt.Sprintf("agent/%s/%d/%s/%d", sess.agentID, time.Now().UnixMilli(), sess.trajectoryID, sess.step)},
 		{"request", request},
@@ -342,4 +366,5 @@ func buildEnvelope(project string, s *sku, req *clientRequest, ss *sessions, ses
 		{"userAgent", "antigravity"},
 		{"requestType", "agent"},
 	})
+	return payload, sess, err
 }

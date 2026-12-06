@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"testing"
 )
 
@@ -87,7 +88,7 @@ func TestResolvePicksSKUByEffort(t *testing.T) {
 	}
 }
 
-var volatile = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|/\d{13}/|"sessionId":"\d{19}"`)
+var volatile = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|/\d{13}/|"sessionId":"-?\d{1,19}"`)
 
 func scrub(b []byte) string {
 	return volatile.ReplaceAllStringFunc(string(b), func(m string) string {
@@ -124,10 +125,10 @@ func TestEnvelopeBytesMatchAgy(t *testing.T) {
 		t.Fatal(err)
 	}
 	ss := newSessions()
-	if _, err := buildEnvelope("aicode-consumers", target, req, ss, "k"); err != nil {
+	if _, _, err := buildEnvelope("aicode-consumers", target, req, ss, "k"); err != nil {
 		t.Fatal(err)
 	}
-	second, err := buildEnvelope("aicode-consumers", target, req, ss, "k")
+	second, _, err := buildEnvelope("aicode-consumers", target, req, ss, "k")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +171,7 @@ func decodeRequest(t *testing.T, body string) *clientRequest {
 func envelopeParts(t *testing.T, body string) (contents, system string) {
 	t.Helper()
 	target, _ := fixtureCatalog(t).resolve("gemini-4-neon", "")
-	out, err := buildEnvelope("p", target, decodeRequest(t, body), newSessions(), "")
+	out, _, err := buildEnvelope("p", target, decodeRequest(t, body), newSessions(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +322,7 @@ func TestRequestCredentialForms(t *testing.T) {
 }
 
 func TestDerivedSessionKeyFollowsConversation(t *testing.T) {
-	cred := credential{token: "tok", project: "p"}
+	account := "p\x00a@example.com"
 	r := httptest.NewRequest(http.MethodPost, "/", nil)
 	system := `"systemInstruction":{"parts":[{"text":"S"}]}`
 	first := decodeRequest(t, `{`+system+`,"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`)
@@ -329,26 +330,26 @@ func TestDerivedSessionKeyFollowsConversation(t *testing.T) {
 		`{"role":"model","parts":[{"text":"hi"}]},{"role":"user","parts":[{"text":"more"}]}]}`)
 	other := decodeRequest(t, `{`+system+`,"contents":[{"role":"user","parts":[{"text":"bye"}]}]}`)
 
-	k1, k2 := conversationKey(r, cred, first), conversationKey(r, cred, later)
+	k1, k2 := conversationKey(r, account, first), conversationKey(r, account, later)
 	if k1 == "" || k1 != k2 {
 		t.Fatalf("keys of one conversation differ: %q vs %q", k1, k2)
 	}
-	if k3 := conversationKey(r, cred, other); k3 == k1 {
+	if k3 := conversationKey(r, account, other); k3 == k1 {
 		t.Fatalf("different first texts share key %q", k3)
 	}
-	if k := conversationKey(r, credential{project: "q"}, first); k == k1 {
-		t.Fatalf("different projects share key %q", k)
+	if k := conversationKey(r, "p\x00b@example.com", first); k == k1 {
+		t.Fatalf("different accounts share key %q", k)
 	}
 	withHeader := httptest.NewRequest(http.MethodPost, "/", nil)
 	withHeader.Header.Set(headerSession, "s1")
-	if k := conversationKey(withHeader, cred, first); k != "p\x00s1" {
+	if k := conversationKey(withHeader, account, first); k != account+"\x00s1" {
 		t.Fatalf("header key = %q", k)
 	}
 
 	target, _ := fixtureCatalog(t).resolve("gemini-4-neon", "")
 	ss := newSessions()
 	trajectory := func(req *clientRequest) string {
-		out, err := buildEnvelope("p", target, req, ss, conversationKey(r, cred, req))
+		out, _, err := buildEnvelope("p", target, req, ss, conversationKey(r, account, req))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -369,5 +370,72 @@ func TestDerivedSessionKeyFollowsConversation(t *testing.T) {
 	}
 	if a, b := trajectory(first), trajectory(other); a == b {
 		t.Fatalf("different conversations share trajectory %q", a)
+	}
+}
+
+func TestSessionIDIsSignedNonZeroInt64(t *testing.T) {
+	var negative, positive bool
+	for range 200 {
+		id := newSessionID()
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err != nil || n == 0 || strconv.FormatInt(n, 10) != id {
+			t.Fatalf("sessionId %q is not a canonical non-zero int64", id)
+		}
+		negative = negative || n < 0
+		positive = positive || n > 0
+	}
+	if !negative || !positive {
+		t.Fatalf("200 sessionIds never covered both signs (negative %v, positive %v)", negative, positive)
+	}
+}
+
+// agy labels every request of a conversation's second and later prompts with
+// last_execution_id, the previous prompt's execution; tool-result requests
+// keep the label of the prompt they belong to.
+func TestLastExecutionIDFollowsUserPrompts(t *testing.T) {
+	target, _ := fixtureCatalog(t).resolve("gemini-4-neon", "")
+	ss := newSessions()
+	labels := func(contents string) map[string]string {
+		out, _, err := buildEnvelope("p", target, decodeRequest(t, `{"contents":`+contents+`}`), ss, "k")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var env struct {
+			Request struct {
+				Labels map[string]string `json:"labels"`
+			} `json:"request"`
+		}
+		if err := json.Unmarshal(out, &env); err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(out, []byte(`"last_execution_id"`)) &&
+			!bytes.Contains(out, []byte(`"cascade_id":"`+env.Request.Labels["cascade_id"]+`", "last_execution_id":`)) {
+			t.Fatalf("last_execution_id not right after cascade_id: %s", out)
+		}
+		return env.Request.Labels
+	}
+	user := `{"role":"user","parts":[{"text":"q1"}]}`
+	call := `{"role":"model","parts":[{"functionCall":{"name":"f","args":{}}}]}`
+	result := `{"role":"user","parts":[{"functionResponse":{"name":"f","response":{}}}]}`
+	answer := `{"role":"model","parts":[{"text":"a1"}]}`
+	second := `{"role":"user","parts":[{"text":"q2"}]}`
+
+	if l := labels("[" + user + "]"); l["last_execution_id"] != "" {
+		t.Fatalf("first prompt carries last_execution_id %q", l["last_execution_id"])
+	}
+	if l := labels("[" + user + "," + call + "," + result + "]"); l["last_execution_id"] != "" {
+		t.Fatalf("tool result of the first prompt carries last_execution_id %q", l["last_execution_id"])
+	}
+	l2 := labels("[" + user + "," + call + "," + result + "," + answer + "," + second + "]")
+	if l2["last_execution_id"] == "" {
+		t.Fatal("second prompt lacks last_execution_id")
+	}
+	l3 := labels("[" + user + "," + call + "," + result + "," + answer + "," + second + "," + call + "," + result + "]")
+	if l3["last_execution_id"] != l2["last_execution_id"] {
+		t.Fatalf("tool result of the second prompt: last_execution_id %q, want %q", l3["last_execution_id"], l2["last_execution_id"])
+	}
+	third := "[" + user + "," + answer + "," + second + "," + answer + "," + `{"role":"user","parts":[{"text":"q3"}]}` + "]"
+	if l4 := labels(third); l4["last_execution_id"] == "" || l4["last_execution_id"] == l2["last_execution_id"] {
+		t.Fatalf("third prompt last_execution_id %q (second had %q)", l4["last_execution_id"], l2["last_execution_id"])
 	}
 }

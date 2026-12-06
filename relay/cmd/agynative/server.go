@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/Chrys4lisfag/omp-agy-direct/relay/fingerprint"
 	I "github.com/Chrys4lisfag/omp-agy-direct/relay/internal"
 )
 
@@ -28,18 +27,35 @@ type server struct {
 	httpc    *http.Client
 	secret   string
 	catalogs *catalogs
+	accounts *accounts
 	sessions *sessions
 	logins   *logins
+	// versionRejected is told when upstream rejects the advertised agy version.
+	versionRejected func()
+	logf            func(format string, a ...any)
 }
 
 func newServer(httpc *http.Client, secret string) *server {
-	return &server{
+	s := &server{
 		httpc:    httpc,
 		secret:   secret,
 		catalogs: newCatalogs(httpc),
 		sessions: newSessions(),
 		logins:   newLogins(),
+		logf:     func(string, ...any) {},
 	}
+	s.accounts = newAccounts(httpc, s.catalogs, s.noteUpstream, func(format string, a ...any) { s.logf(format, a...) })
+	return s
+}
+
+// account identifies the credential's account, bootstrapping it on first
+// sight, and returns the key its catalog and sessions are kept under.
+func (s *server) account(ctx context.Context, cred credential) (string, *accountState) {
+	key, st := s.accounts.resolve(ctx, cred)
+	if key == "" {
+		key = cred.project
+	}
+	return key, st
 }
 
 const (
@@ -88,10 +104,10 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 
 // relayError passes an upstream failure through unchanged; anything else is
 // reported as a gateway fault.
-func relayError(w http.ResponseWriter, err error) {
+func (s *server) relayError(w http.ResponseWriter, err error) {
 	var upstream *upstreamError
 	if errors.As(err, &upstream) {
-		noteVersionRejection(upstream.body)
+		s.noteUpstream(upstream.body)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(upstream.status)
 		_, _ = w.Write(upstream.body)
@@ -103,11 +119,11 @@ func relayError(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusBadGateway, "UNAVAILABLE", err.Error())
 }
 
-// noteVersionRejection refreshes the advertised agy build when upstream says
-// the current one is too old, so the next request carries the new identity.
-func noteVersionRejection(body []byte) {
-	if bytes.Contains(bytes.ToLower(body), []byte("no longer supported")) {
-		fingerprint.ForceRefresh()
+// noteUpstream checks an upstream error body for a rejection of the advertised
+// agy version and then asks for an immediate release check.
+func (s *server) noteUpstream(body []byte) {
+	if s.versionRejected != nil && bytes.Contains(bytes.ToLower(body), []byte("no longer supported")) {
+		s.versionRejected()
 	}
 }
 
@@ -166,16 +182,17 @@ func pickTarget(cat *catalog, model, headerEffort string, req *clientRequest) (*
 // conversationKey names the session a request continues: X-Agy-Session when
 // given, else a hash of the client's first user text, which stays the same for
 // every request of one conversation. With neither, the request is one-off.
-func conversationKey(r *http.Request, cred credential, req *clientRequest) string {
+// account keeps conversations of different accounts apart.
+func conversationKey(r *http.Request, account string, req *clientRequest) string {
 	if key := r.Header.Get(headerSession); key != "" {
-		return cred.project + "\x00" + key
+		return account + "\x00" + key
 	}
 	text := firstUserText(req.Contents)
 	if text == "" {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(text))
-	return cred.project + "\x01" + hex.EncodeToString(sum[:])
+	return account + "\x01" + hex.EncodeToString(sum[:])
 }
 
 func (s *server) handleIdentity(w http.ResponseWriter, _ *http.Request) {
@@ -204,9 +221,13 @@ func (s *server) handleModels(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	cat, err := s.catalogs.get(r.Context(), cred)
+	key, st := s.account(r.Context(), cred)
+	if st != nil && !waitFor(r.Context(), st.ready) {
+		return
+	}
+	cat, err := s.catalogs.get(r.Context(), key, cred)
 	if err != nil {
-		relayError(w, err)
+		s.relayError(w, err)
 		return
 	}
 	models := make([]modelEntry, 0, len(cat.families))
@@ -221,21 +242,33 @@ func (s *server) handleModels(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleQuota returns the two answers agy's own quota view reads, verbatim.
+// The account bootstrap's quota summary is reused while fresh.
 func (s *server) handleQuota(w http.ResponseWriter, r *http.Request) {
 	cred, ok := requestCredential(w, r)
 	if !ok {
 		return
 	}
-	status, summary, err := postInternal(r.Context(), s.httpc, cred, "/v1internal:retrieveUserQuotaSummary")
-	if err == nil && status != http.StatusOK {
-		err = &upstreamError{status: status, body: summary}
+	key, st := s.account(r.Context(), cred)
+	var summary []byte
+	if st != nil {
+		if !waitFor(r.Context(), st.ready) {
+			return
+		}
+		summary = st.freshQuota()
 	}
-	if err != nil {
-		relayError(w, err)
-		return
+	if summary == nil {
+		status, body, err := postInternal(r.Context(), s.httpc, cred, I.PathRetrieveUserQuotaSummary)
+		if err == nil && status != http.StatusOK {
+			err = &upstreamError{status: status, body: body}
+		}
+		if err != nil {
+			s.relayError(w, err)
+			return
+		}
+		summary = body
 	}
 	out := map[string]json.RawMessage{"summary": summary}
-	if cat, err := s.catalogs.get(r.Context(), cred); err == nil {
+	if cat, err := s.catalogs.get(r.Context(), key, cred); err == nil {
 		out["models"] = cat.raw
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -269,7 +302,7 @@ func (s *server) handleOAuthFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	tokens, err := exchangeCode(r.Context(), s.httpc, code, l.verifier)
 	if err != nil {
-		relayError(w, err)
+		s.relayError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, tokens)
@@ -285,7 +318,7 @@ func (s *server) handleOAuthRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 	tokens, err := refreshTokens(r.Context(), s.httpc, body.RefreshToken)
 	if err != nil {
-		relayError(w, err)
+		s.relayError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, tokens)
@@ -308,9 +341,14 @@ func (s *server) handleStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "request body: "+err.Error())
 		return
 	}
-	cat, err := s.catalogs.get(r.Context(), cred)
+	// Like agy, finish the account bootstrap before the first generation.
+	key, st := s.account(r.Context(), cred)
+	if st != nil && !waitFor(r.Context(), st.done) {
+		return
+	}
+	cat, err := s.catalogs.get(r.Context(), key, cred)
 	if err != nil {
-		relayError(w, err)
+		s.relayError(w, err)
 		return
 	}
 	target, err := pickTarget(cat, model, r.Header.Get(headerEffort), &req)
@@ -318,27 +356,27 @@ func (s *server) handleStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
 		return
 	}
-	payload, err := buildEnvelope(cred.project, target, &req, s.sessions, conversationKey(r, cred, &req))
+	payload, sess, err := buildEnvelope(cred.project, target, &req, s.sessions, conversationKey(r, key, &req))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
 		return
 	}
+	s.writeTrajectoryAcls(r.Context(), cred, sess)
 
-	upstream, err := http.NewRequestWithContext(r.Context(), http.MethodPost, I.EndpointDaily+I.PathStreamGenerate, bytes.NewReader(payload))
+	upstream, err := newAgyPost(r.Context(), cred.token, I.PathStreamGenerate, payload)
 	if err != nil {
-		relayError(w, err)
+		s.relayError(w, err)
 		return
 	}
-	I.SetAntigravityHeaders(upstream, cred.token, "")
 	resp, err := s.httpc.Do(upstream)
 	if err != nil {
-		relayError(w, err)
+		s.relayError(w, err)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		relayError(w, &upstreamError{status: resp.StatusCode, body: body})
+		s.relayError(w, &upstreamError{status: resp.StatusCode, body: body})
 		return
 	}
 
@@ -365,6 +403,24 @@ func (s *server) handleStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// writeTrajectoryAcls sends agy's ACL call for a new trajectory, once, and
+// returns when it has answered; a failure is logged and does not stop the
+// generation.
+func (s *server) writeTrajectoryAcls(ctx context.Context, cred credential, sess session) {
+	sess.acl.once.Do(func() {
+		body, _ := json.Marshal(struct {
+			TrajectoryID string `json:"trajectoryId"`
+		}{sess.trajectoryID})
+		r := s.accounts.post(ctx, cred.token, I.PathWriteTrajectoryAcls, body)
+		if r.err != nil || r.status != http.StatusOK {
+			s.noteUpstream(r.body)
+			if !errors.Is(r.err, context.Canceled) {
+				s.logf("writeTrajectoryAcls: %s", r.outcome())
+			}
+		}
+	})
 }
 
 // unwrapEventLine turns agy's `data: {"response": {...}, ...}` into the

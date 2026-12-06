@@ -52,16 +52,13 @@ const LMH: readonly Effort[] = ["low", "medium", "high"];
 const LMHX: readonly Effort[] = ["low", "medium", "high", "xhigh"];
 const M = 1_048_576;
 
-/** Fallback roster: `fetchAvailableModels` as agy 1.5.19 receives it (2026-11-28). */
+/** Fallback families observed in agy 1.5.25; live discovery is account-specific. */
 const FAMILIES: readonly FamilySpec[] = [
 	{ id: "gemini-4-neon", name: "Gemini 4 Neon", contextWindow: M, maxTokens: 262_144, images: true, efforts: LMHX, defaultEffort: "high" },
 	{ id: "gemini-4-carbon", name: "Gemini 4 Carbon", contextWindow: M, maxTokens: 262_144, images: true, efforts: LMH, defaultEffort: "medium" },
-	{ id: "gemini-4-argon", name: "Gemini 4 Argon", contextWindow: M, maxTokens: 65_536, images: true, efforts: LMH, defaultEffort: "medium" },
 	{ id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", contextWindow: M, maxTokens: 262_144, images: true, efforts: LMHX, defaultEffort: "medium" },
-	{ id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", contextWindow: M, maxTokens: 65_536, images: true, efforts: LMH, defaultEffort: "medium" },
 	{ id: "claude-opus-5-5", name: "Claude Opus 5.5", contextWindow: 1_000_000, maxTokens: 128_000, images: true, efforts: LMH, defaultEffort: "medium" },
 	{ id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", contextWindow: 1_000_000, maxTokens: 128_000, images: true, efforts: LMH, defaultEffort: "medium" },
-	{ id: "gpt-oss-120b", name: "GPT-OSS 120B", contextWindow: 131_072, maxTokens: 32_768, images: false, efforts: ["medium"], defaultEffort: "medium" },
 ];
 
 export const STATIC_MODELS: ProviderModelConfig[] = FAMILIES.map(toModel);

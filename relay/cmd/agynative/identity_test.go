@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -40,15 +42,18 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 func builtinIdentity() savedIdentity {
-	return savedIdentity{Version: builtinVersion, GoVersion: builtinGoVersion, BuildCL: builtinBuildCL}
+	return savedIdentity{Version: builtinVersion, BuildCL: builtinBuildCL}
 }
 
 func TestLoadIdentityIgnoresOlderOrInvalid(t *testing.T) {
+	t.Cleanup(useBuiltinIdentity)
 	path := filepath.Join(t.TempDir(), "identity.json")
 	for _, content := range []string{
-		`{"version":"1.5.18","goVersion":"go-old","buildCl":"1030252320"}`,
-		`{"version":"latest","goVersion":"go-x","buildCl":"1"}`,
-		`{"version":"1.6.0","goVersion":"go-x"}`,
+		`{"version":"1.5.19","goVersion":"go-old","buildCl":"1031513713"}`,
+		`{"version":"1.5.25","buildCl":"1099999999"}`,
+		`{"version":"latest","buildCl":"1040000000"}`,
+		`{"version":"1.6.0","buildCl":"x"}`,
+		`{"version":"1.6.0"}`,
 		`not json`,
 	} {
 		useBuiltinIdentity()
@@ -60,113 +65,220 @@ func TestLoadIdentityIgnoresOlderOrInvalid(t *testing.T) {
 	}
 
 	useBuiltinIdentity()
-	writeFile(t, path, `{"version":"1.5.20","goVersion":"go-new","buildCl":"1040000000"}`)
+	writeFile(t, path, `{"version":"1.5.30","buildCl":"1040000000"}`)
 	loadIdentity(path)
-	if got, want := currentIdentity(), (savedIdentity{"1.5.20", "go-new", "1040000000"}); got != want {
+	if got, want := currentIdentity(), (savedIdentity{"1.5.30", "1040000000"}); got != want {
 		t.Errorf("newer saved identity not advertised: %+v", got)
 	}
-	useBuiltinIdentity()
 }
 
 func TestSaveIdentityKeepsNewer(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "identity.json")
-	newer := savedIdentity{"1.5.20", "go-new", "1040000000"}
+	newer := savedIdentity{"1.5.30", "1040000000"}
 	saveIdentity(path, newer)
 	saveIdentity(path, builtinIdentity())
 	if got, _ := readIdentity(path); got != newer {
 		t.Fatalf("older identity overwrote newer: %+v", got)
 	}
-	newest := savedIdentity{"1.6.0", "go-newest", "1050000000"}
+	newest := savedIdentity{"1.6.0", "1050000000"}
 	saveIdentity(path, newest)
 	if got, _ := readIdentity(path); got != newest {
 		t.Fatalf("newer identity not saved: %+v", got)
 	}
-}
-
-// recordedCheck returns a versionCheck whose manifest answer is fixed and
-// whose scheduled work is recorded instead of run.
-func recordedCheck(path string, manifest func() (string, error)) (*versionCheck, *[]time.Duration, *[]func(), *int) {
-	var delays []time.Duration
-	var scheduled []func()
-	installs := 0
-	vc := &versionCheck{
-		path:            path,
-		manifestVersion: func(context.Context) (string, error) { return manifest() },
-		after: func(_ context.Context, d time.Duration, fn func()) {
-			delays = append(delays, d)
-			scheduled = append(scheduled, fn)
-		},
-		install: func(context.Context) { installs++ },
-		logf:    func(string, ...any) {},
-	}
-	return vc, &delays, &scheduled, &installs
-}
-
-func TestVersionCheckSameVersionOnlyWritesIdentity(t *testing.T) {
-	useBuiltinIdentity()
-	path := filepath.Join(t.TempDir(), "identity.json")
-	vc, delays, _, installs := recordedCheck(path, func() (string, error) { return builtinVersion, nil })
-	vc.run(context.Background())
-	if len(*delays) != 0 || *installs != 0 {
-		t.Fatalf("install scheduled for an unchanged release: %v", *delays)
-	}
-	if got, ok := readIdentity(path); !ok || got != builtinIdentity() {
-		t.Fatalf("identity.json = %+v, %v; want the built-in identity", got, ok)
+	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("staging file left behind: %v", err)
 	}
 }
 
-func TestVersionCheckNewerReleaseKeepsVerifiedIdentity(t *testing.T) {
-	useBuiltinIdentity()
-	path := filepath.Join(t.TempDir(), "identity.json")
-	vc, delays, scheduled, installs := recordedCheck(path, func() (string, error) { return "1.5.20", nil })
-	vc.run(context.Background())
-	if got := currentIdentity(); got != builtinIdentity() {
-		t.Fatalf("advertised %+v before the new build was read", got)
-	}
-	if len(*delays) != 1 || (*delays)[0] != installDelay {
-		t.Fatalf("scheduled delays %v; want one of %s", *delays, installDelay)
-	}
-	if *installs != 0 {
-		t.Fatal("install ran before its delay")
-	}
-	(*scheduled)[0]()
-	if *installs != 1 {
-		t.Fatalf("installs after the delay = %d; want 1", *installs)
-	}
-	if got, _ := readIdentity(path); got != builtinIdentity() {
-		t.Fatalf("identity.json = %+v; want the verified built-in identity", got)
-	}
+// releaseServer serves the updater manifests and the windows artifact.
+type releaseServer struct {
+	*httptest.Server
+	artifact *fakeArtifact
+	mu       sync.Mutex
+	versions map[string]string // platform -> manifest version
+	hits     atomic.Int32      // manifest requests for the host platform
+	host     string
 }
 
-func TestVersionCheckFailureKeepsIdentity(t *testing.T) {
-	useBuiltinIdentity()
-	path := filepath.Join(t.TempDir(), "identity.json")
-	vc, delays, _, _ := recordedCheck(path, func() (string, error) { return "", errors.New("offline") })
-	vc.run(context.Background())
-	if len(*delays) != 0 || currentIdentity() != builtinIdentity() {
-		t.Fatalf("failed check changed state: delays %v identity %+v", *delays, currentIdentity())
-	}
-}
-
-func TestFetchManifestVersion(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/manifests/windows_amd64.json":
-			_, _ = w.Write([]byte(`{"version":"1.5.20","url":"https://example.invalid/agy.exe","sha512":"00"}`))
-		case "/manifests/bad.json":
-			_, _ = w.Write([]byte(`{"version":"soon"}`))
-		default:
+func newReleaseServer(t *testing.T, host string, artifact *fakeArtifact) *releaseServer {
+	rs := &releaseServer{artifact: artifact, versions: map[string]string{}, host: host}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /manifests/{file}", func(w http.ResponseWriter, r *http.Request) {
+		platform := r.PathValue("file")
+		platform = platform[:len(platform)-len(".json")]
+		if platform == rs.host {
+			rs.hits.Add(1)
+		}
+		rs.mu.Lock()
+		version := rs.versions[platform]
+		rs.mu.Unlock()
+		if version == "" {
 			http.NotFound(w, r)
+			return
 		}
-	}))
-	defer srv.Close()
-	ctx := context.Background()
-	if v, err := fetchManifestVersion(ctx, srv.Client(), srv.URL+"/manifests/windows_amd64.json"); err != nil || v != "1.5.20" {
-		t.Fatalf("got %q, %v; want 1.5.20", v, err)
+		fmt.Fprintf(w, `{"version":%q,"url":%q,"sha512":"00"}`, version, rs.URL+"/artifact/"+platform)
+	})
+	mux.Handle("GET /artifact/windows_amd64", artifact)
+	rs.Server = httptest.NewServer(mux)
+	t.Cleanup(rs.Close)
+	return rs
+}
+
+func (rs *releaseServer) release(platform, version string) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.versions[platform] = version
+}
+
+func testUpdater(rs *releaseServer, path string) *identityUpdater {
+	u := newIdentityUpdater(path, rs.Client(), func(string, ...any) {})
+	u.base = rs.URL
+	u.platform = rs.host
+	u.scanner = testScanner(rs.Client())
+	return u
+}
+
+func TestNewReleaseIsAdvertisedOnlyOnceItsChangelistIsRead(t *testing.T) {
+	t.Cleanup(useBuiltinIdentity)
+	useBuiltinIdentity()
+	artifact := newArtifact(100_000, -1)
+	rs := newReleaseServer(t, "windows_amd64", artifact)
+	path := filepath.Join(t.TempDir(), "identity.json")
+	u := testUpdater(rs, path)
+
+	rs.release("windows_amd64", "1.5.24")
+	u.check(context.Background())
+	if got := currentIdentity(); got != builtinIdentity() {
+		t.Fatalf("older release changed the identity: %+v", got)
 	}
-	for _, path := range []string{"/manifests/bad.json", "/manifests/missing.json"} {
-		if v, err := fetchManifestVersion(ctx, srv.Client(), srv.URL+path); err == nil {
-			t.Errorf("%s: got %q; want an error", path, v)
+
+	rs.release("windows_amd64", "1.5.30")
+	u.check(context.Background())
+	if got := currentIdentity(); got != builtinIdentity() {
+		t.Fatalf("release without a readable changelist changed the identity: %+v", got)
+	}
+	if _, ok := readIdentity(path); ok {
+		t.Fatal("identity saved before the changelist was read")
+	}
+
+	artifact.place(35_000)
+	u.check(context.Background())
+	want := savedIdentity{"1.5.30", "1040000123"}
+	if got := currentIdentity(); got != want {
+		t.Fatalf("identity = %+v, want %+v", got, want)
+	}
+	if got, _ := readIdentity(path); got != want {
+		t.Fatalf("saved identity = %+v, want %+v", got, want)
+	}
+}
+
+func TestOtherHostsReadTheWindowsRelease(t *testing.T) {
+	t.Cleanup(useBuiltinIdentity)
+	useBuiltinIdentity()
+	rs := newReleaseServer(t, "linux_arm64", newArtifact(100_000, 35_000))
+	u := testUpdater(rs, "")
+
+	// The host release is newer but the windows one is not yet: keep.
+	rs.release("linux_arm64", "1.5.30")
+	rs.release("windows_amd64", "1.5.25")
+	u.check(context.Background())
+	if got := currentIdentity(); got != builtinIdentity() {
+		t.Fatalf("identity changed without a newer windows release: %+v", got)
+	}
+
+	rs.release("windows_amd64", "1.5.30")
+	u.check(context.Background())
+	if got, want := currentIdentity(), (savedIdentity{"1.5.30", "1040000123"}); got != want {
+		t.Fatalf("identity = %+v, want %+v", got, want)
+	}
+}
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
 		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestUpdaterRechecksPeriodically(t *testing.T) {
+	t.Cleanup(useBuiltinIdentity)
+	useBuiltinIdentity()
+	rs := newReleaseServer(t, "windows_amd64", newArtifact(100_000, 35_000))
+	rs.release("windows_amd64", "1.5.25")
+	path := filepath.Join(t.TempDir(), "identity.json")
+	u := testUpdater(rs, path)
+	tick := make(chan time.Time)
+	var delays []time.Duration
+	var mu sync.Mutex
+	u.after = func(d time.Duration) <-chan time.Time {
+		mu.Lock()
+		delays = append(delays, d)
+		mu.Unlock()
+		return tick
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go u.run(ctx)
+
+	eventually(t, "the start-up check", func() bool { return rs.hits.Load() == 1 })
+	if got, ok := readIdentity(path); !ok || got != builtinIdentity() {
+		t.Fatalf("first run did not save the built-in identity: %+v", got)
+	}
+	rs.release("windows_amd64", "1.5.30")
+	tick <- time.Now()
+	eventually(t, "the periodic check", func() bool { return currentIdentity().Version == "1.5.30" })
+	if rs.hits.Load() != 2 {
+		t.Fatalf("manifest fetched %d times, want 2", rs.hits.Load())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(delays) == 0 || delays[0] != recheckInterval {
+		t.Fatalf("recheck delays = %v, want %v", delays, recheckInterval)
+	}
+}
+
+func TestRejectionTriggersRateLimitedCheck(t *testing.T) {
+	t.Cleanup(useBuiltinIdentity)
+	useBuiltinIdentity()
+	rs := newReleaseServer(t, "windows_amd64", newArtifact(100_000, 35_000))
+	rs.release("windows_amd64", "1.5.25")
+	u := testUpdater(rs, "")
+	u.after = func(time.Duration) <-chan time.Time { return nil }
+	var now atomic.Int64
+	now.Store(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC).UnixNano())
+	u.now = func() time.Time { return time.Unix(0, now.Load()) }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go u.run(ctx)
+	eventually(t, "the start-up check", func() bool { return rs.hits.Load() == 1 })
+
+	u.versionRejected()
+	eventually(t, "the rejection check", func() bool { return rs.hits.Load() == 2 })
+
+	now.Add(int64(rejectionCooldown - time.Second))
+	u.versionRejected()
+	time.Sleep(100 * time.Millisecond)
+	if got := rs.hits.Load(); got != 2 {
+		t.Fatalf("rejection within the cooldown checked again (%d checks)", got)
+	}
+
+	now.Add(int64(time.Second))
+	u.versionRejected()
+	eventually(t, "the check after the cooldown", func() bool { return rs.hits.Load() == 3 })
+}
+
+func TestServerRejectionHook(t *testing.T) {
+	s := newServer(http.DefaultClient, "secret-secret-secret")
+	calls := 0
+	s.versionRejected = func() { calls++ }
+	w := httptest.NewRecorder()
+	s.relayError(w, &upstreamError{status: 400, body: []byte(`{"error":{"message":"This version of Antigravity is no longer supported."}}`)})
+	s.relayError(w, &upstreamError{status: 429, body: []byte(`{"error":{"message":"quota"}}`)})
+	if calls != 1 {
+		t.Fatalf("versionRejected called %d times, want 1", calls)
 	}
 }

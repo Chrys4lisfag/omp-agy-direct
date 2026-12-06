@@ -13,17 +13,17 @@ import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
 import type { Subprocess } from "bun";
 
 /** Relay release this extension talks to. */
-const RELAY_VERSION = "0.2.2";
+const RELAY_VERSION = "0.2.3";
 const RELEASE_BASE_URL = `https://github.com/Chrys4lisfag/omp-agy-direct/releases/download/v${RELAY_VERSION}`;
 
-/** SHA-256 of each `v0.2.2` release asset, keyed by `<os>-<arch>`. */
+/** SHA-256 of each `v0.2.3` release asset, keyed by `<os>-<arch>`. */
 const RELEASE_SHA256: Readonly<Record<string, string>> = {
-	"darwin-amd64": "3c0156df69712697637977aff8912996263c9ebe46bccb619a1768c3a721fc53",
-	"darwin-arm64": "d9d74922bef367d09e34ddfb2af4c2d4fe599baa63c734e830e632fd304e1fd4",
-	"linux-amd64": "2d8e851b387b0832e14ad0ffff71e451d493a3dae750e092b3d6a6f034d3f944",
-	"linux-arm64": "7991927662ab540a812ae776ff67e7138220139d2d179494fd021f0804bda10a",
-	"windows-amd64": "ebe519283843f12d3eea3a1f222682ae1a9fd7dfb88c72899412bc51f22770e0",
-	"windows-arm64": "89815880409151936d932c9e29fbc5e62300d66589c20ed1f2d887f099bcffbc",
+	"darwin-amd64": "d2fd8d72c0b6926b287ebeabdd7de2f735451d263d3bcb84e8373df323945d6c",
+	"darwin-arm64": "a1cb97f146e36907aee92a552240d0999de2fb3d38d9e83dc441602ad378771e",
+	"linux-amd64": "4975f874bc3b4272b75d7c301c616340ff0ed68d3013da8d6c31bd85103301f3",
+	"linux-arm64": "8a47bb912668ab69982eebbe4a4ff0dae7dff06cd1cf15505ca32510edb79968",
+	"windows-amd64": "66006519db9675a503275fdec0759d6dbb49350499fd3d2cf5103ee43a01e249",
+	"windows-arm64": "a7d7b1ade9d84c72b64ef9fdb72b9b943ea819d718e8de5fd4bebb121994e372",
 };
 
 const START_TIMEOUT_MS = 15_000;

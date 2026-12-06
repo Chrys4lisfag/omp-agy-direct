@@ -237,7 +237,8 @@ func (f *family) nearestEffort(effort string) string {
 	return f.Default
 }
 
-// catalogs caches one catalog per Cloud Code project (one per account).
+// catalogs caches one catalog per account (project and email, or the project
+// alone when the account could not be identified).
 type catalogs struct {
 	httpc *http.Client
 	ttl   time.Duration
@@ -251,9 +252,9 @@ func newCatalogs(httpc *http.Client) *catalogs {
 
 // get returns the account's catalog, refetching after ttl. A failed refetch
 // serves the previous catalog; with none cached the upstream error surfaces.
-func (cs *catalogs) get(ctx context.Context, cred credential) (*catalog, error) {
+func (cs *catalogs) get(ctx context.Context, key string, cred credential) (*catalog, error) {
 	cs.mu.Lock()
-	cached := cs.items[cred.project]
+	cached := cs.items[key]
 	cs.mu.Unlock()
 	if cached != nil && time.Since(cached.fetchedAt) < cs.ttl {
 		return cached, nil
@@ -266,9 +267,21 @@ func (cs *catalogs) get(ctx context.Context, cred credential) (*catalog, error) 
 		return nil, err
 	}
 	cs.mu.Lock()
-	cs.items[cred.project] = fresh
+	cs.items[key] = fresh
 	cs.mu.Unlock()
 	return fresh, nil
+}
+
+// store caches a fetchAvailableModels answer obtained elsewhere.
+func (cs *catalogs) store(key string, raw []byte) error {
+	fresh, err := parseCatalog(raw)
+	if err != nil {
+		return err
+	}
+	cs.mu.Lock()
+	cs.items[key] = fresh
+	cs.mu.Unlock()
+	return nil
 }
 
 func (cs *catalogs) fetch(ctx context.Context, cred credential) (*catalog, error) {
@@ -298,11 +311,10 @@ func postInternal(ctx context.Context, httpc *http.Client, cred credential, path
 	payload, _ := json.Marshal(struct {
 		Project string `json:"project"`
 	}{cred.project})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, I.EndpointDaily+path, bytes.NewReader(payload))
+	req, err := newAgyPost(ctx, cred.token, path, payload)
 	if err != nil {
 		return 0, nil, err
 	}
-	I.SetAntigravityHeaders(req, cred.token, "")
 	resp, err := httpc.Do(req)
 	if err != nil {
 		return 0, nil, err
@@ -310,4 +322,14 @@ func postInternal(ctx context.Context, httpc *http.Client, cred credential, path
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	return resp.StatusCode, body, err
+}
+
+// newAgyPost builds a daily-cloudcode-pa POST with agy's header set.
+func newAgyPost(ctx context.Context, token, path string, payload []byte) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, I.EndpointDaily+path, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	I.SetAntigravityHeaders(req, token, "")
+	return req, nil
 }

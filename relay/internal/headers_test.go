@@ -15,31 +15,18 @@ func TestAntigravityUAMatchesCapturedDefaultBuild(t *testing.T) {
 }
 
 func TestSetLiveIdentityPublishesVersionAndChangelistTogether(t *testing.T) {
-	t.Cleanup(func() { SetLiveIdentity(DefaultAntigravityVersion, DefaultGoVersion, DefaultBuildCL) })
+	t.Cleanup(func() { SetLiveIdentity(DefaultAntigravityVersion, DefaultBuildCL) })
 
-	SetLiveIdentity("1.6.0", "", "1040000000")
+	SetLiveIdentity("1.6.0", "1040000000")
 	want := "antigravity/cli/1.6.0 (aidev_client; os_type=windows; arch=amd64; cl=1040000000; auth_method=consumer)"
 	if got := AntigravityUA(""); got != want {
 		t.Fatalf("UA = %q, want %q", got, want)
 	}
 
 	// An unreadable changelist must not blank the one already advertised.
-	SetLiveIdentity("1.6.1", "", "")
+	SetLiveIdentity("1.6.1", "")
 	if got := LatestBuildCL(); got != "1040000000" {
 		t.Fatalf("changelist = %q, want it retained", got)
-	}
-}
-
-func TestSetUAPlatformFollowsFingerprintedBuild(t *testing.T) {
-	t.Cleanup(func() { SetUAPlatform("windows_amd64") })
-
-	SetUAPlatform("linux_arm64")
-	if osType, arch := UAPlatform(); osType != "linux" || arch != "arm64" {
-		t.Fatalf("platform = %s/%s", osType, arch)
-	}
-	SetUAPlatform("garbage")
-	if osType, arch := UAPlatform(); osType != "linux" || arch != "arm64" {
-		t.Fatalf("malformed key changed platform to %s/%s", osType, arch)
 	}
 }
 

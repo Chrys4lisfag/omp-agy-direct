@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -206,7 +205,7 @@ func fetchEmail(ctx context.Context, httpc *http.Client, accessToken string) str
 // account's project, or the consumer project when none is assigned.
 func discoverProject(ctx context.Context, httpc *http.Client, accessToken string) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, I.EndpointDaily+I.PathLoadCodeAssist,
-		bytes.NewReader([]byte(`{"metadata":{"ideType":"ANTIGRAVITY"}}`)))
+		strings.NewReader(loadCodeAssistBody))
 	if err != nil {
 		return consumerProject
 	}

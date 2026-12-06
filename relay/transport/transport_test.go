@@ -92,9 +92,12 @@ func parseClientHello(t *testing.T, hs []byte) clientHello {
 
 // TestClientHelloMatchesAgy compares the transport's ClientHello with the one
 // recorded from agy.exe 1.5.19 (sha256 32cae15a…dfd5e) connecting to
-// daily-cloudcode-pa.googleapis.com through a pass-through CONNECT proxy. The
+// daily-cloudcode-pa.googleapis.com through a pass-through CONNECT proxy, and
+// re-recorded from agy.exe 1.5.25 (sha256 c6b97f2e…e954, 2026-12-06): every
+// compared field is unchanged, and 1.5.25 sends the same hello to
+// www.googleapis.com, aicode.googleapis.com and lh3.googleusercontent.com. The
 // content of signature_algorithms_cert (extension 50) is not compared: agy
-// lists ML-DSA there and crypto/tls cannot.
+// lists ML-DSA there (0x0904-0x0906 first, 15 entries) and crypto/tls cannot.
 func TestClientHelloMatchesAgy(t *testing.T) {
 	want := clientHello{
 		ciphers: []uint16{

@@ -5,8 +5,10 @@ An [oh-my-pi](https://github.com/can1357/oh-my-pi) (omp) extension that adds the
 plan, used from a stock omp through the small local relay `agynative`.
 
 The relay runs on `127.0.0.1` and talks to Google the way the Antigravity CLI does. The extension
-downloads it on first use (`agynative` v0.2.2, checked against pinned SHA-256 values), starts one
+downloads it on first use (`agynative` v0.2.3, checked against pinned SHA-256 values), starts one
 copy per omp process and stops it when omp exits. The relay source lives in [`relay/`](relay).
+The relay follows the CLI's own update manifest (at start and every 3 hours) and reads a new
+release's build number with a few small range requests, never a full download.
 
 ## Risk
 
@@ -57,11 +59,8 @@ The list is refreshed from your account after sign-in; this is the built-in fall
 | `gemini-4-neon` | 1M | 262K | yes | low, medium, high, xhigh | high |
 | `gemini-4-hydrogen` | 1M | 262K | yes | low, medium, high, xhigh | medium |
 | `gemini-4-carbon` | 1M | 262K | yes | low, medium, high | medium |
-| `gemini-4-argon` | 1M | 65K | yes | low, medium, high | medium |
-| `gemini-3.8-flash` | 1M | 65K | yes | low, medium, high | medium |
 | `claude-opus-5-5` | 1M | 128K | yes | low, medium, high | medium |
 | `claude-sonnet-5-5` | 1M | 128K | yes | low, medium, high | medium |
-| `gpt-oss-120b` | 131K | 32K | no | medium | medium |
 
 Every Antigravity model always thinks: thinking `off` is sent as `low`, and a level above a model's
 highest (e.g. `max`) is clamped to it. Requests are covered by the plan quota; omp shows no price.
@@ -90,8 +89,8 @@ the download and the checksum pin).
   hop to the relay (which carries your token) through the proxy. If you set `NO_PROXY` yourself,
   keep `127.0.0.1` in it.
 - **Relay download fails.** The relay comes from
-  `https://github.com/Chrys4lisfag/omp-agy-direct/releases/download/v0.2.2/`
-  (`agynative-<os>-<arch>[.exe]`) into `~/.omp/agy-direct/bin/0.2.2/`. If GitHub is blocked or the
+  `https://github.com/Chrys4lisfag/omp-agy-direct/releases/download/v0.2.3/`
+  (`agynative-<os>-<arch>[.exe]`) into `~/.omp/agy-direct/bin/0.2.3/`. If GitHub is blocked or the
   checksum does not match, download the asset yourself and point the extension at it with
   `AGY_DIRECT_RELAY_PATH=/path/to/agynative`. `AGY_DIRECT_HOME` moves `~/.omp/agy-direct`.
 - **`omp models` warns "agy-direct: not signed in".** Run `/login` first; until then the provider has

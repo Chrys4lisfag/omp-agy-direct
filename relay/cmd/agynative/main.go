@@ -27,7 +27,6 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/Chrys4lisfag/omp-agy-direct/relay/fingerprint"
 	"github.com/Chrys4lisfag/omp-agy-direct/relay/transport"
 )
 
@@ -60,7 +59,7 @@ func serve(args []string) error {
 	useBuiltinIdentity()
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	listen := flags.String("listen", "127.0.0.1:0", "loopback address to listen on")
-	cacheDir := flags.String("cache-dir", "", "directory caching the agy build used to read the advertised identity")
+	cacheDir := flags.String("cache-dir", "", "directory keeping identity.json, the agy release last advertised")
 	keepAlive := flags.Bool("ignore-stdin", false, "keep running after stdin closes")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -87,37 +86,22 @@ func serve(args []string) error {
 	upstream.Proxy = http.ProxyFromEnvironment
 
 	// The advertised agy identity is the built-in one, or a newer one saved by
-	// an earlier run. A cheap manifest check then looks for a newer release;
-	// only then, after installDelay, is the release downloaded to read its
-	// changelist, and the new identity is advertised once read. Without a
-	// cache directory nothing is checked or downloaded.
+	// an earlier run. The updater then follows agy's release manifest; a new
+	// release is advertised once its changelist is read with Range requests.
+	logf := func(format string, a ...any) { fmt.Fprintf(os.Stderr, "agynative: "+format+"\n", a...) }
+	saved := ""
 	if *cacheDir != "" {
-		saved := filepath.Join(*cacheDir, "identity.json")
+		saved = filepath.Join(*cacheDir, "identity.json")
 		loadIdentity(saved)
-		logf := func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
-		check := versionCheck{
-			path: saved,
-			manifestVersion: func(ctx context.Context) (string, error) {
-				return fetchManifestVersion(ctx, &http.Client{Transport: upstream}, manifestURL())
-			},
-			after: afterDelay,
-			install: func(ctx context.Context) {
-				fingerprint.Install(ctx, fingerprint.Options{
-					CacheDir:   *cacheDir,
-					HTTPClient: &http.Client{Transport: upstream, Timeout: 10 * time.Minute},
-					OnUpdate: func(s *fingerprint.Snapshot) {
-						saveIdentity(saved, savedIdentity{Version: s.Version, GoVersion: s.GoVersion, BuildCL: s.BuildCL})
-					},
-					Logger: logf,
-				})
-			},
-			logf: logf,
-		}
-		go check.run(ctx)
 	}
+	updater := newIdentityUpdater(saved, &http.Client{Transport: upstream}, logf)
+	go updater.run(ctx)
 
+	relay := newServer(&http.Client{Transport: upstream}, secret)
+	relay.versionRejected = updater.versionRejected
+	relay.logf = logf
 	srv := &http.Server{
-		Handler:           newServer(&http.Client{Transport: upstream}, secret).handler(),
+		Handler:           relay.handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ready, _ := json.Marshal(map[string]string{"listen": listener.Addr().String(), "version": version})
