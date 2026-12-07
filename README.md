@@ -79,8 +79,8 @@ the download and the checksum pin).
 ## Uninstall
 
 1. In omp: `/logout` → Antigravity direct.
-2. Delete `~/.omp/agent/extensions/agy-direct` (the extension) and `~/.omp/agy-direct`
-   (relay binary and cache).
+2. Delete `~/.omp/agent/extensions/agy-direct` (the extension), `~/.omp/agent/.agy-direct-install`
+   (the previous version the installer keeps) and `~/.omp/agy-direct` (relay binary and cache).
 
 ## Troubleshooting
 

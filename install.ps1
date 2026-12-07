@@ -29,10 +29,49 @@ $ScriptDir = if ($PSCommandPath) { Split-Path -Parent $PSCommandPath } else { $n
 $LocalSource = if ($ScriptDir) { Join-Path $ScriptDir "extension" } else { $null }
 $UseLocal = $LocalSource -and (Test-Path (Join-Path $LocalSource "index.ts"))
 
-$Target = Join-Path (Join-Path (Resolve-AgentDir) "extensions") "agy-direct"
-$Staging = "$Target.new"
-if (Test-Path $Staging) { Remove-Item -Recurse -Force $Staging }
+$AgentRoot = Resolve-AgentDir
+$Target = Join-Path (Join-Path $AgentRoot "extensions") "agy-direct"
+# Staging and the previous version live outside extensions\: omp loads every
+# folder in there, so a leftover copy would register the provider twice.
+$Work = Join-Path $AgentRoot ".agy-direct-install"
+$Staging = Join-Path $Work "new"
+$Backup = Join-Path $Work ("previous-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+# Left behind by an interrupted run of the earlier installer.
+$LegacyStaging = "$Target.new"
+if (Test-Path -LiteralPath $LegacyStaging) { Remove-Item -Recurse -Force -LiteralPath $LegacyStaging }
+if (Test-Path -LiteralPath $Staging) { Remove-Item -Recurse -Force -LiteralPath $Staging }
 New-Item -ItemType Directory -Force -Path $Staging | Out-Null
+
+# Replaces the installed files one by one instead of deleting the folder, so a
+# file held open by another program (editor, antivirus, a terminal whose
+# working directory is the folder) leaves the old version complete instead of
+# half deleted. Old files move to $Backup first; any failure moves them back.
+function Install-Files {
+	New-Item -ItemType Directory -Force -Path $Target, $Backup | Out-Null
+	$movedOut = @()
+	$movedIn = @()
+	try {
+		foreach ($item in Get-ChildItem -Force -LiteralPath $Target) {
+			Move-Item -LiteralPath $item.FullName -Destination (Join-Path $Backup $item.Name)
+			$movedOut += $item.Name
+		}
+		foreach ($file in $Files) {
+			Move-Item -LiteralPath (Join-Path $Staging $file) -Destination (Join-Path $Target $file)
+			$movedIn += $file
+		}
+	} catch {
+		$cause = $_.Exception.Message
+		foreach ($name in $movedIn) { Remove-Item -Force -LiteralPath (Join-Path $Target $name) -ErrorAction SilentlyContinue }
+		foreach ($name in $movedOut) { Move-Item -LiteralPath (Join-Path $Backup $name) -Destination (Join-Path $Target $name) -ErrorAction SilentlyContinue }
+		# A file that could not be moved back is still in the backup; keep it.
+		if (-not (Get-ChildItem -Force -LiteralPath $Backup -ErrorAction SilentlyContinue)) { Remove-Item -Force -LiteralPath $Backup -ErrorAction SilentlyContinue }
+		throw "Could not replace the installed extension: $cause`nThe previous version is still in place. Close programs using files in $Target (editors, terminals opened in that folder) and run the installer again."
+	}
+	if (-not (Get-ChildItem -Force -LiteralPath $Backup)) { Remove-Item -Force -LiteralPath $Backup }
+	# Keep only the newest previous version.
+	Get-ChildItem -Directory -LiteralPath $Work -Filter "previous-*" | Sort-Object Name -Descending | Select-Object -Skip 1 |
+		Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 try {
 	if ($UseLocal) {
@@ -48,11 +87,9 @@ try {
 			Invoke-WebRequest -UseBasicParsing -Uri "$base/$file" -OutFile (Join-Path $Staging $file)
 		}
 	}
-	if (Test-Path $Target) { Remove-Item -Recurse -Force $Target }
-	Move-Item $Staging $Target
-} catch {
-	if (Test-Path $Staging) { Remove-Item -Recurse -Force $Staging }
-	throw
+	Install-Files
+} finally {
+	Remove-Item -Recurse -Force -LiteralPath $Staging -ErrorAction SilentlyContinue
 }
 Write-Host "Installed agy-direct into $Target" -ForegroundColor Green
 
